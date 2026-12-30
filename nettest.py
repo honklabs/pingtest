@@ -2,6 +2,7 @@
 nettest - find out WHERE a flaky home connection is dropping or stalling traffic.
 
   python nettest.py                 full diagnosis, about 90 seconds
+  python nettest.py --grid          loss at each download speed, about 3 minutes
   python nettest.py --watch 60      watch for 60 minutes (run while racing/streaming)
 
 Path tested:  this PC -> your router -> AT&T gateway -> AT&T network -> internet
@@ -796,6 +797,7 @@ def full_run():
     say("   Path: this PC -> " + " -> ".join(ip or "?" for _, ip in path))
     if gateway:
         say(f"   Double NAT: your router sits behind the gateway at {gateway} (fine in itself)")
+    note_if_direct(a["router"], gateway, a["name"])
     nic0, gw0 = ex.submit(nic_counters, a["name"]), ex.submit(gateway_counters, gateway or a["router"])
     nic0, gw0 = nic0.result(), gw0.result()
 
@@ -856,6 +858,86 @@ def full_run():
         say(f"\n [{ {3: 'PROBLEM', 2: 'LIKELY', 1: 'NOTE'}[sev] }] {title}\n    Evidence: {ev}\n    Do: {action}")
     say(f"\nFinished in {time.time() - t0:.0f}s")
     save("diagnosis", d)
+
+
+GRID_STEPS = (0, None, 800, 700, 600, 500, 400, 300, 200, 100)   # Mbps; None = no cap
+GRID_SECONDS = 8
+
+
+def note_if_direct(router, gateway, nic):
+    """Plugged straight into the AT&T gateway? Then the first hop is the gateway, not a router."""
+    if not gateway and path_packets(router, nic)["gateway_in"] is not None:
+        NAMES["router"] = "AT&T gateway"
+        say("   Plugged straight into the AT&T gateway: read 'your router' anywhere below as the gateway.")
+
+
+def pooled_loss(runs, names):
+    rows = [x["ping"][n] for x in runs for n in names if n in x["ping"]]
+    return 100 * sum(x["lost"] for x in rows) / max(1, sum(x["sent"] for x in rows)) if rows else None
+
+
+def grid_table(runs, targets):
+    nets = [n for n in targets if n.startswith("net:")]
+    hops = [n for n in ("router", "gateway", "isp") if n in targets]
+    pct = lambda v: "-" if v is None else f"{v:.1f}%"
+    head = ["Target Mbps", "Actual Mbps"] + [pretty(h) for h in hops] + ["Internet", "Internet, each pass", "UDP"]
+    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    for cap in GRID_STEPS[1:] + GRID_STEPS[:1]:
+        rs = [x for x in runs if x["cap"] == cap]
+        if not rs:
+            continue
+        lost, sent = sum(x["udp_lost"] for x in rs), sum(x["udp_sent"] for x in rs)
+        cells = ["Full" if cap is None else "Idle" if cap == 0 else str(cap), " / ".join(f"{x['mbps']:.0f}" for x in rs)]
+        cells += [pct(pooled_loss(rs, [h])) for h in hops] + [pct(pooled_loss(rs, nets))]
+        cells += [" / ".join(pct(pooled_loss([x], nets)) for x in rs), pct(100 * lost / sent if sent else None)]
+        lines.append("| " + " | ".join(cells) + " |")
+    return lines
+
+
+def grid():
+    """Same servers, streams and timing on every computer, so results can be compared."""
+    a = adapter_info() or sys.exit("No default route found - not connected.")
+    path, targets, gateway = discover_path(a["router"])
+    say(f"LOSS BY DOWNLOAD SPEED  {dt.datetime.now():%Y-%m-%d %H:%M}\n   {a['desc']} at {a['speed']}")
+    say("   Path: this computer -> " + " -> ".join(ip or "?" for _, ip in path))
+    note_if_direct(a["router"], gateway, a["name"])
+    if a.get("wifi"):
+        say("   WARNING: this is Wi-Fi. Its own loss will be mixed into these results; use Ethernet.")
+    if re.match(r"(10|100) Mbps", a["speed"]):
+        say("   WARNING: this network adapter is too slow for the faster steps.")
+    big, count_at, runs = big_payload(test_mtu(targets)), gateway or a["router"], []
+    order = GRID_STEPS + GRID_STEPS[::-1]
+    say(f"   {len(order)} steps, down then back up. Other devices may cut out.\n")
+    try:
+        for cap in order:
+            before = path_packets(count_at, a["name"])
+            with Pinger(targets, big, rate=20) as p, cf.ThreadPoolExecutor(1) as ex:
+                udp = ex.submit(test_udp_flows, GRID_SECONDS - 1)
+                if cap == 0:
+                    time.sleep(GRID_SECONDS)
+                    rows = []
+                else:
+                    rows = parallel_streams(download, [(n, GRID_SECONDS, None, cap and cap / 8)
+                                                       for n in ["Google", "CacheFly"] * 4])
+                udp = udp.result().values()
+            after = path_packets(count_at, a["name"])
+            x = dict(cap=cap, time=dt.datetime.now().isoformat(), ping=p.summary(), outages=find_outages(p.results),
+                     mbps=sum(q["bytes"] for q in rows) * 8 / 1e6 / GRID_SECONDS,
+                     udp_lost=sum(u["lost"] for u in udp), udp_sent=sum(u["sent"] for u in udp),
+                     packets={k: after[k] - before[k] for k in after if None not in (after[k], before[k])},
+                     errors=[q["error"] for q in rows if q["error"]])
+            runs.append(x)
+            nets = [n for n in targets if n.startswith("net:")]
+            name = "full" if cap is None else "idle" if cap == 0 else str(cap)
+            say(f"   {name:>5}: {x['mbps']:4.0f} Mbps, internet loss {pooled_loss([x], nets):.1f}%"
+                + (f"   ({len(x['errors'])} downloads had errors)" if x["errors"] else ""))
+            show_outages(x["outages"])
+            time.sleep(1)
+    except KeyboardInterrupt:
+        say("   Stopped early; table covers the steps that finished.")
+    if runs:
+        say("\n" + "\n".join(grid_table(runs, targets)))
+        save("grid", dict(adapter=a, path=path, runs=runs))
 
 
 def watch(minutes):
@@ -941,5 +1023,11 @@ if __name__ == "__main__":
         sys.stdout.reconfigure(errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--watch", type=float, metavar="MINUTES", help="log loss over time instead of the full test")
+    ap.add_argument("--grid", action="store_true", help="measure loss at each download speed")
     opts = ap.parse_args()
-    watch(opts.watch) if opts.watch else full_run()
+    if opts.grid:
+        grid()
+    elif opts.watch:
+        watch(opts.watch)
+    else:
+        full_run()

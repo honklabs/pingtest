@@ -8,12 +8,18 @@ Python 3.9+, nothing to install, no admin rights.
 | | Windows | Mac |
 |---|---|---|
 | Full diagnosis (about 90 s) | `python nettest.py` | `python3 nettest.py` |
+| Loss at each download speed (about 3-4 min) | `python nettest.py --grid` | `caffeinate -i python3 nettest.py --grid` |
 | Watch for 2 hours | `python nettest.py --watch 120` | `caffeinate -i python3 nettest.py --watch 120` |
 | Offline self-tests | `python -m unittest` | `python3 -m unittest` |
 
-- The full diagnosis fills the connection and moves a few GB. **Other devices may cut out while it runs.**
+- The full diagnosis and the grid fill the connection and move several GB. **Other devices may cut out while it runs.**
 - Watch mode uses little data. Ctrl+C stops it early and still prints a summary.
 - Results are saved in `reports/`, which is not committed.
+
+## Testing straight from the AT&T gateway
+
+Run `--grid` on a Mac plugged into a gateway LAN port (gigabit adapter, Wi-Fi off, router unplugged). Similar loss to
+the grid in REPORT.md clears the router and PC. Little or no loss means they need another look.
 
 ## Mac setup
 

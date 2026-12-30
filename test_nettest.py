@@ -48,6 +48,17 @@ class Diagnosis(unittest.TestCase):
         self.assertEqual(n.find_outages(cut), [(5.0, 2.0)])
 
 
+class Grid(unittest.TestCase):
+    def test_table(self):
+        run = lambda cap, loss: dict(cap=cap, mbps=cap or 900, udp_lost=1, udp_sent=100,
+                                     ping={h: stats(loss if h.startswith("net:") else 0) for h in HOPS})
+        rows = n.grid_table([run(None, 10), run(500, 3), run(500, 5), run(None, 6)], HOPS)
+        self.assertIn("| Full | 900 / 900 | 0.0% | 0.0% | 0.0% | 8.0% | 10.0% / 6.0% | 1.0% |", rows)
+        self.assertIn("| 500 | 500 / 500 | 0.0% | 0.0% | 0.0% | 4.0% | 3.0% / 5.0% | 1.0% |", rows)
+        self.assertEqual(len(rows), 4)
+        self.assertNotIn("gateway", n.grid_table([run(500, 3)], ["router", "net:A"])[0])
+
+
 class MacParsing(unittest.TestCase):
     def test_echo(self):
         pkt = mac.build_echo(7, 9, 33)
