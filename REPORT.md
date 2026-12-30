@@ -7,14 +7,43 @@ on wired devices too.
 
 ## Conclusion
 
-1. **When the line is full, packets are lost before they reach the AT&T gateway**, on the fiber or in AT&T's
-   network. The router, cables and PC pass on what arrives.
-2. **One device filling the line may be enough to cut off others.** A wired Sonos player dropped out during the
-   30 December load tests. That is one event and its exact time was not recorded, so it is a strong hint, not proof.
-3. **The router's per-device limit (50 Mbps down / 10 up) is not being applied to this PC**, so nothing prevents this.
-4. **Light use has tested clean in every run.** Stalls while the line is quiet would be a separate fault, not yet caught.
+1. **Loss rises steadily with download speed, and starts well below a full line**: about 1% at 100-300 Mbps, 3% at
+   500, 9% at full speed. It was 0% when idle. Two passes, one stepping down and one stepping up, agreed.
+2. **The packets are lost before the AT&T gateway counts them**: on the fiber, in AT&T's network, or at the gateway's
+   incoming port. The router and gateway lost 0 pings at every speed, and the PC received what the gateway passed on.
+3. **The MTU fix and IP Passthrough did not change this**, so neither the packet size limit nor double NAT was the cause.
+4. **One device filling the line may cut off others.** A wired Sonos dropped out during a load test (one event, exact
+   time not recorded).
 
-## Results, 30 December (after the MTU fix)
+## Loss by download speed (08:05-08:10, bandwidth control off, IP Passthrough on)
+
+Eight streams, half Google and half CacheFly, 8 seconds per step. Each row combines both passes: about 1,050 internet
+pings and 1,340 UDP packets.
+
+| Target Mbps | Actual Mbps (down / up pass) | Router | Gateway | AT&T first hop* | Internet pings | Internet, each pass | UDP |
+|---|---|---|---|---|---|---|---|
+| Full | 929 / 934 | 0% | 0% | 68.0% | **9.0%** | 12.8% / 5.1% | 5.7% |
+| 800 | 656 / 650 | 0% | 0% | 6.6% | **4.8%** | 4.6% / 5.0% | 3.1% |
+| 700 | 625 / 613 | 0% | 0% | 5.1% | **3.8%** | 3.2% / 4.4% | 5.2% |
+| 600 | 600 / 602 | 0% | 0% | 4.9% | **3.3%** | 3.2% / 3.4% | 2.5% |
+| 500 | 501 / 501 | 0% | 0% | 1.7% | **3.4%** | 3.2% / 3.6% | 1.9% |
+| 400 | 401 / 401 | 0% | 0% | 3.1% | **2.1%** | 1.7% / 2.5% | 1.5% |
+| 300 | 302 / 302 | 0% | 0% | 1.4% | **0.7%** | 0.8% / 0.6% | 1.1% |
+| 200 | 201 / 201 | 0% | 0% | 1.1% | **1.2%** | 1.5% / 1.0% | 1.2% |
+| 100 | 101 / 101 | 0% | 0% | 0.3% | **0.6%** | 0.4% / 0.8% | 0.7% |
+| Idle | 0 / 0 | 0% | 0% | 0% | **0%** | 0% / 0% | 0.1% |
+
+*This hop probably gives pings low priority when busy, so use the internet columns.
+
+The 800 and 700 steps did not reach their targets. Senders slow down when packets are lost, so this may be the loss
+itself limiting speed.
+
+**Limit of this test:** capped downloads arrive in short bursts, so a small buffer can overflow even when the average is
+low. On 29 December a single smooth download averaged 861 Mbps and lost 0 of 600 pings. That points to
+bursts overflowing a small buffer or a rate limiter rather than a line that corrupts packets at random. Real video and game
+downloads are bursty too.
+
+## Earlier results, 30 December (after the MTU fix, before IP Passthrough)
 
 | Condition | Router loss | Gateway loss | Internet loss (3 hosts) |
 |---|---|---|---|
@@ -57,16 +86,18 @@ before counting them, so the gateway itself is not fully cleared.
 The MTU fix worked but did not cure the loss under load. One 29 December run lost about 14% with downloads frozen
 for 3-8 seconds.
 
+## Router bandwidth control
+
+At first the router's per-device limit had no effect. Once working, it held this PC to about 55 Mbps down and 12 up, but
+the router dropped the excess: 6-13% internet loss on download and 3-16% on upload. It is now off.
+
 ## Is AT&T at fault?
 
-Not proven. Losing 1-2% on a completely full line is normal. Losing 6-11% is high, and the loss seen once at only
-300 Mbps would matter more if it repeats.
+Likely, but not proven. Around 1-2% loss on a completely full line is normal; 3% at half speed is not. What is left is
+AT&T's network, the fiber and its terminal (ONT), the cable from the ONT to the gateway, or the gateway itself.
 
 ## Next steps
 
-1. **Get the router limit working**, then rerun `nettest.py`. Single downloads should show about 50 Mbps.
-   A whole-line limit of about 800 Mbps down is a better long-term setting than 50 Mbps per device.
-2. **Play the Sonos during a test with the limit working.** If it no longer cuts out, a full line was the cause.
-3. **Check the 2-hour watch result.** Loss there while the line is quiet is the strongest evidence for AT&T.
-4. **If loss continues with the limit working,** restart the gateway, then ask AT&T to check the fiber signal level
-   and errors and show them the packet counts above.
+1. Power-cycle the ONT and gateway, and replace the Ethernet cable between them. Rerun the speed grid.
+2. If it is unchanged, open a ticket with AT&T using the grid above. Ask them to check the fiber signal level, ONT errors,
+   and the speed profile and buffering on the line, and to replace the gateway.
